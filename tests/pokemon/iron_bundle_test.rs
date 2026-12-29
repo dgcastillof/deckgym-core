@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use deckgym::{
-    actions::Action,
+    actions::{Action, SimpleAction},
     card_ids::CardId,
     database::get_card_by_enum,
     models::{Card, EnergyType, PlayedCard, TrainerCard},
@@ -10,7 +12,7 @@ fn played_card_with_base_hp(card_id: CardId, base_hp: u32) -> PlayedCard {
     PlayedCard::new(get_card_by_enum(card_id), 0, base_hp, vec![], false, vec![])
 }
 
-fn trainer_from_id(card_id: CardId) -> TrainerCard {
+fn trainer_from_id(card_id: CardId) -> Arc<TrainerCard> {
     match get_card_by_enum(card_id) {
         Card::Trainer(trainer_card) => trainer_card,
         _ => panic!("Expected trainer card"),
@@ -39,7 +41,7 @@ fn use_bundled_pump(seed: u64, force_heads: bool) -> (u32, u32) {
     if force_heads {
         game.apply_action(&Action {
             actor: 0,
-            action: deckgym::actions::SimpleAction::Play { trainer_card: will },
+            action: SimpleAction::Play { trainer_card: will },
             is_stack: false,
         });
     }

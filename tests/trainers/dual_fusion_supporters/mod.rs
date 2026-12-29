@@ -44,6 +44,14 @@ mod mart;
 
 mod rising;
 
+mod canari;
+
+mod grimsley;
+
+mod young_expeditioner;
+
+mod alder;
+
 #[test]
 fn every_supporter_printing_is_implemented_including_all_twelve_new_printings() {
     use deckgym::card_validation::{get_implementation_status, ImplementationStatus};

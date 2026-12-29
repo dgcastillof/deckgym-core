@@ -1,5 +1,5 @@
 use rand::rngs::StdRng;
-use std::fmt::Debug;
+use std::{fmt, fmt::Debug};
 
 use crate::actions::{forecast_action, Action};
 use crate::{Deck, State};
@@ -96,7 +96,7 @@ fn state_value(rng: &mut StdRng, state: &State, myself: usize, follow_ups_left: 
 }
 
 impl Debug for ValueFunctionPlayer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "ValueFunctionPlayer")
     }
 }

@@ -1,8 +1,9 @@
 use deckgym::{
     actions::Action,
     card_ids::CardId,
+    database::get_card_by_enum,
     models::{EnergyType, PlayedCard},
-    test_support::{attack_action, get_test_game_with_board},
+    test_support::{attack_action, get_initialized_game_with_board, get_test_game_with_board},
 };
 
 /// Player 0's Toucannon (140 HP, Colorless) uses Drill Peck (70 damage, [C]) into whatever
@@ -106,6 +107,46 @@ fn test_final_scream_damages_every_attacking_side_pokemon() {
     );
 }
 
+/// Final Scream is the opponent's Ability, so Sunken Temple and Protective Poncho prevent its damage
+/// to a Benched Pokémon. The Active Pokémon still takes it.
+#[test]
+fn test_final_scream_does_not_damage_a_protected_bench() {
+    for (with_temple, with_poncho) in [(true, false), (false, true)] {
+        let mut benched = PlayedCard::from_id(CardId::A1001Bulbasaur);
+        if with_poncho {
+            benched = benched.with_tool(get_card_by_enum(CardId::B2147ProtectivePoncho));
+        }
+        let mut game = get_test_game_with_board(
+            vec![
+                PlayedCard::from_id(CardId::A3135Toucannon)
+                    .with_energy(vec![EnergyType::Colorless]),
+                benched,
+            ],
+            vec![
+                PlayedCard::from_id(CardId::B2103Spiritomb),
+                PlayedCard::from_id(CardId::A1001Bulbasaur),
+            ],
+        );
+        if with_temple {
+            let mut state = game.get_state_clone();
+            state.set_active_stadium(get_card_by_enum(CardId::C2088SunkenTemple));
+            game.set_state(state);
+        }
+        game.apply_action(&Action {
+            actor: 0,
+            action: attack_action(CardId::A3135Toucannon, 0),
+            is_stack: false,
+        });
+        let state = game.get_state_clone();
+        assert_eq!(state.get_remaining_hp(0, 0), 130);
+        assert_eq!(
+            state.get_remaining_hp(0, 1),
+            70,
+            "temple {with_temple}, poncho {with_poncho}"
+        );
+    }
+}
+
 /// Galarian Cursola's Perish Body: "If this Pokémon is in the Active Spot and is Knocked Out by
 /// damage from an attack from your opponent's Pokémon, flip a coin. If heads, the Attacking
 /// Pokémon is Knocked Out." Driven across seeds: sometimes Toucannon survives, sometimes it
@@ -116,7 +157,7 @@ fn test_perish_body_can_knock_out_the_attacker() {
     let mut saw_attacker_survive = false;
 
     for seed in 0..40u64 {
-        let mut game = deckgym::test_support::get_initialized_game_with_board(
+        let mut game = get_initialized_game_with_board(
             seed,
             0,
             3,
@@ -167,7 +208,7 @@ fn test_shattering_crystal_can_deny_the_knockout_point() {
     let mut saw_point_scored = false;
 
     for seed in 0..40u64 {
-        let mut game = deckgym::test_support::get_initialized_game_with_board(
+        let mut game = get_initialized_game_with_board(
             seed,
             0,
             3,

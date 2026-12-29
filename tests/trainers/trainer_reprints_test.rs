@@ -3,13 +3,16 @@
 //! Trainer logic is keyed by effect text (`deckgym::trainer_identity::canonical_trainer_id`), so
 //! the Deluxe Pack: Mega (B4b) reprints below were never named anywhere in the engine.
 
+use std::sync::Arc;
+
 use deckgym::{
     actions::SimpleAction,
     card_ids::CardId,
     card_validation::{get_implementation_status, ImplementationStatus},
     database::get_card_by_enum,
-    models::{Card, PlayedCard},
+    models::{Card, PlayedCard, PokemonCard},
     test_support::{get_test_game_with_board, play_trainer, trainer_from_id},
+    trainer_identity::canonical_trainer_id,
     Game,
 };
 use strum::IntoEnumIterator;
@@ -32,7 +35,7 @@ fn offered_moves(game: &mut Game<'static>, card_id: CardId) -> Vec<SimpleAction>
     actions.into_iter().map(|a| a.action).collect()
 }
 
-fn pokemon(card_id: CardId) -> deckgym::models::PokemonCard {
+fn pokemon(card_id: CardId) -> Arc<PokemonCard> {
     match get_card_by_enum(card_id) {
         Card::Pokemon(p) => p,
         _ => panic!("Expected a Pokémon"),
@@ -65,14 +68,14 @@ fn copycat_reprint_is_offered_and_draws_like_the_first_printing() {
 }
 
 /// Preserve coverage of every existing Trainer and its reprints while tracking the new
-/// Dual Fusion Trainer designs explicitly. Remove an entry as its rules are implemented;
+/// Legend of the Silver Ocean Trainer designs explicitly. Remove an entry as its rules are implemented;
 /// newly unsupported designs or regressions in older Trainers still fail this test.
 #[test]
 fn trainer_coverage_has_only_the_documented_pending_designs() {
     let mut missing: Vec<CardId> = CardId::iter()
         .filter(|id| matches!(get_card_by_enum(*id), Card::Trainer(_)))
         .filter(|id| get_implementation_status(*id) != ImplementationStatus::Complete)
-        .map(|id| deckgym::trainer_identity::canonical_trainer_id(&trainer_from_id(id)).unwrap())
+        .map(|id| canonical_trainer_id(&trainer_from_id(id)).unwrap())
         .collect();
     missing.sort_by_key(|id| format!("{id:?}"));
     missing.dedup();

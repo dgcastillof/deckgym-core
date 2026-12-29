@@ -1,9 +1,10 @@
 use crate::{
-    actions::abilities::AbilityMechanic,
-    actions::selectable_status_conditions,
-    actions::{ability_mechanic_from_effect, SimpleAction},
+    actions::{
+        abilities::AbilityMechanic, ability_mechanic_from_effect, selectable_status_conditions,
+        SimpleAction,
+    },
     hooks::is_ultra_beast,
-    models::{EnergyType, PlayedCard},
+    models::{Card, EnergyType, PlayedCard, TrainerType},
     move_generation::trainer_move_generation_implementation,
     State,
 };
@@ -63,6 +64,12 @@ fn can_use_ability_by_mechanic(
             can_use_heal_one_your_pokemon_ex_and_discard_random_energy(state, card)
         }
         AbilityMechanic::DamageOneOpponentPokemon { .. } => !card.ability_used,
+        AbilityMechanic::DamageEachDamagedOpponentPokemon { .. } => {
+            !card.ability_used
+                && state
+                    .enumerate_in_play_pokemon((state.current_player + 1) % 2)
+                    .any(|(_, pokemon)| pokemon.is_damaged())
+        }
         AbilityMechanic::IncreaseDamageIfArceusInPlay { .. } => false,
         AbilityMechanic::DamageOpponentActiveIfArceusInPlay { .. } => {
             can_use_crobat_cunning_link(state, card)
@@ -115,6 +122,7 @@ fn can_use_ability_by_mechanic(
         AbilityMechanic::FlipMoreCoinsForNamedAttack { .. } => false,
         AbilityMechanic::IncreaseDamageForTypeInPlay { .. } => false,
         AbilityMechanic::IncreaseDamageForTwoTypesInPlay { .. } => false,
+        AbilityMechanic::IncreaseDamageForBasicInPlay { .. } => false,
         AbilityMechanic::StartTurnRandomPokemonToHand { .. } => false,
         AbilityMechanic::SearchRandomPokemonFromDeck => {
             !card.ability_used
@@ -147,10 +155,17 @@ fn can_use_ability_by_mechanic(
             !card.ability_used && card.attached_energy.contains(discard_energy)
         }
         AbilityMechanic::PoisonOpponentActive => _in_play_index == 0 && !card.ability_used,
-        AbilityMechanic::DrawCardIfActive { .. } => _in_play_index == 0 && !card.ability_used,
+        AbilityMechanic::DrawCard { require_active, .. } => {
+            !card.ability_used
+                && (!require_active || is_active)
+                && state.hand_room(state.current_player) > 0
+                && !state.decks[state.current_player].cards.is_empty()
+        }
         AbilityMechanic::ConfuseOpponentActive => _in_play_index == 0 && !card.ability_used,
         AbilityMechanic::BurnOpponentActive => !card.ability_used,
-        AbilityMechanic::PutRentalCardInHand { .. } => !card.ability_used,
+        AbilityMechanic::PutRentalCardInHand { .. } => {
+            !card.ability_used && state.hand_room(state.current_player) > 0
+        }
         AbilityMechanic::RandomStatusConditionToOpponentActive { options } => {
             !card.ability_used
                 && !selectable_status_conditions(
@@ -199,8 +214,8 @@ fn can_use_ability_by_mechanic(
         AbilityMechanic::SearchRandomToolFromDeck => {
             !card.ability_used
                 && state.decks[state.current_player].cards.iter().any(|card| {
-                    matches!(card, crate::models::Card::Trainer(trainer)
-                        if trainer.trainer_card_type == crate::models::TrainerType::Tool)
+                    matches!(card, Card::Trainer(trainer)
+                        if trainer.trainer_card_type == TrainerType::Tool)
                 })
         }
         AbilityMechanic::DiscardFromHandToDrawCard => {
@@ -210,6 +225,7 @@ fn can_use_ability_by_mechanic(
         AbilityMechanic::ImmuneToStatusCondition { .. } => false, // Passive ability
         AbilityMechanic::ExtraToolSlots { .. } => false,    // Passive ability
         AbilityMechanic::PreventOpponentAttackEffectsOnSelf => false, // Passive ability
+        AbilityMechanic::NoToolsFromHand => false,          // Passive ability
         AbilityMechanic::BasicPokemonHaveNoAbilities => false, // Passive ability
         AbilityMechanic::ReduceTypedAttackCostIfHasTool { .. } => false, // Passive ability
         AbilityMechanic::IncreaseHpOfYourTypedPokemon { .. } => false, // Passive ability
@@ -286,9 +302,7 @@ fn can_use_ability_by_mechanic(
 fn has_copyable_opponent_supporter(state: &State) -> bool {
     let opponent = (state.current_player + 1) % 2;
     state.hands[opponent].iter().any(|card| match card {
-        crate::models::Card::Trainer(trainer_card)
-            if trainer_card.trainer_card_type == crate::models::TrainerType::Supporter =>
-        {
+        Card::Trainer(trainer_card) if trainer_card.trainer_card_type == TrainerType::Supporter => {
             trainer_move_generation_implementation(state, trainer_card)
                 .is_some_and(|actions| !actions.is_empty())
         }

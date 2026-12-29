@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, mem};
 
 use log::debug;
 use rand::rngs::StdRng;
@@ -10,11 +10,11 @@ use crate::{
     card_ids::CardId,
     effects::{CardEffect, TurnEffect},
     hooks::{
-        get_attack_hit_back_weakness_extra, get_counterattack_damage,
-        get_delayed_counterattack_damage, modify_damage, on_attack_knockout, on_end_turn,
-        on_knockout, should_poison_attacker, DamageModifierContext,
+        get_attack_hit_back_damage, get_counterattack_damage, get_delayed_counterattack_damage,
+        modify_damage, on_attack_knockout, on_end_turn, on_knockout, should_poison_attacker,
+        DamageModifierContext,
     },
-    models::{Card, PlayedCard, StatusCondition, TrainerType},
+    models::{Card, EnergyType, PlayedCard, StatusCondition, TrainerType},
     state::GameOutcome,
     tools::has_tool,
     State,
@@ -366,7 +366,7 @@ fn apply_pokemon_checkup(
         mutated_state.knocked_out_by_opponent_attack_this_turn;
     mutated_state.knocked_out_by_opponent_attack_this_turn = false;
     mutated_state.knocked_out_types_last_turn =
-        std::mem::take(&mut mutated_state.knocked_out_types_this_turn);
+        mem::take(&mut mutated_state.knocked_out_types_this_turn);
 }
 
 fn finish_turn_after_checkup(state: &mut State, rng: &mut StdRng) {
@@ -801,27 +801,26 @@ pub(crate) fn handle_damage_only(
         // Apply counterattack damage and poison
         if counter_damage > 0 {
             // The hit back an attack left (Cursed Jewel, Spike Armor, ...) is part of that
-            // attack, so it takes Weakness. Rocky Helmet's and Abilities' damage stays flat.
-            let hit_back_weakness_extra = if delayed_counter_damage > 0 {
-                let attacking_pokemon = state.in_play_pokemon[attacking_player][0]
-                    .as_ref()
-                    .expect("Active Pokemon should be there");
-                get_attack_hit_back_weakness_extra(
+            // attack, so it is worked out like the attack's own damage. Rocky Helmet's and
+            // Abilities' damage stays flat.
+            let hit_back_damage = if delayed_counter_damage > 0 {
+                get_attack_hit_back_damage(
                     state,
-                    target_pokemon,
-                    attacking_pokemon,
+                    target_player,
+                    attacking_player,
                     delayed_counter_damage,
                 )
             } else {
                 0
             };
+            let counter_damage = counter_damage - delayed_counter_damage + hit_back_damage;
             let attacking_pokemon = state.in_play_pokemon[attacking_player][0]
                 .as_mut()
                 .expect("Active Pokemon should be there");
-            attacking_pokemon.apply_damage(counter_damage + hit_back_weakness_extra);
+            attacking_pokemon.apply_damage(counter_damage);
             debug!(
                 "Dealt {} counterattack damage to active Pokemon. Remaining HP: {}",
-                counter_damage + hit_back_weakness_extra,
+                counter_damage,
                 attacking_pokemon.get_remaining_hp()
             );
 
@@ -832,7 +831,7 @@ pub(crate) fn handle_damage_only(
             let attacking_pokemon = state.in_play_pokemon[attacking_player][0]
                 .as_ref()
                 .expect("Active Pokemon should be there");
-            if delayed_counter_damage > 0 && has_tool(attacking_pokemon, CardId::A2148RockyHelmet) {
+            if hit_back_damage > 0 && has_tool(attacking_pokemon, CardId::A2148RockyHelmet) {
                 let target_pokemon = state.in_play_pokemon[target_player][target_pokemon_idx]
                     .as_mut()
                     .expect("Pokemon should be there if taking damage");
@@ -858,11 +857,34 @@ pub(crate) fn handle_damage_only(
                 debug!(
                     "Knockout retaliation: dealing {amount} damage to each of the attacker's Pokemon"
                 );
-                for pokemon in state.in_play_pokemon[attacking_player].iter_mut().flatten() {
-                    pokemon.apply_damage(*amount);
-                }
+                let targets: Vec<_> = state
+                    .enumerate_in_play_pokemon(attacking_player)
+                    .map(|(idx, _)| (*amount, attacking_player, idx))
+                    .collect();
+                handle_damage_only(
+                    state,
+                    (target_player, 0),
+                    &targets,
+                    false,
+                    DamageModifierContext::default(),
+                );
             }
             _ => {}
+        }
+
+        // Giant Bomb: "If the Pokémon this card is attached to is in the Active Spot and takes 120
+        // or more damage from an attack from your opponent's Pokémon, do 80 damage to the
+        // Attacking Pokémon."
+        if attacking_player != target_player
+            && damage >= 120
+            && state.in_play_pokemon[target_player][0]
+                .as_ref()
+                .is_some_and(|defender| has_tool(defender, CardId::C2084GiantBomb))
+        {
+            if let Some(attacking_pokemon) = state.in_play_pokemon[attacking_player][0].as_mut() {
+                debug!("Giant Bomb: dealing 80 damage to the Attacking Pokemon");
+                attacking_pokemon.apply_damage(80);
+            }
         }
 
         if should_poison {
@@ -889,7 +911,7 @@ fn apply_dark_pendant_trigger(state: &mut State, attacking_player: usize, target
         return;
     };
     if !has_tool(defender, CardId::A4154DarkPendant)
-        || !defender.is_type(crate::models::EnergyType::Darkness)
+        || !defender.is_type(EnergyType::Darkness)
         || state.hands[attacking_player].is_empty()
     {
         return;
@@ -998,7 +1020,14 @@ pub(crate) fn handle_knockouts(
             let ko_initiator = (ko_receiver + 1) % 2;
             // Dusknoir's Fade into Darkness / Glimmora's Shattering Crystal: on a heads flip the
             // opponent gets no points at all for this Knock Out.
-            let points_won = if ko_pokemon.knockout_points_denied {
+            // Checkup Knock Outs resolve just after the turn changes, before any action of the new
+            // turn, and do not belong to it.
+            let points_blocked = state.current_player == ko_initiator
+                && state.actions_this_turn > 0
+                && state.get_current_turn_effects().iter().any(
+                    |e| matches!(e, TurnEffect::NoPoints { player } if *player == ko_initiator),
+                );
+            let points_won = if ko_pokemon.knockout_points_denied || points_blocked {
                 0
             } else {
                 ko_pokemon.card.get_knockout_points()
@@ -1051,10 +1080,10 @@ pub(crate) fn handle_knockouts(
             && ko_receiver != attacking_ref.0
             && state.in_play_pokemon[ko_receiver][ko_pokemon_idx]
                 .as_ref()
-                .is_some_and(|pokemon| has_tool(pokemon, CardId::A4155RescueScarf));
+                .is_some_and(|pokemon| has_tool(pokemon, CardId::A4155RescueScarf))
+            && state.return_from_play_to_hand(ko_receiver, ko_pokemon_idx);
         if rescued {
-            debug!("Rescue Scarf: Returning the Knocked Out Pokemon to its owner's hand");
-            state.return_from_play_to_hand(ko_receiver, ko_pokemon_idx);
+            debug!("Rescue Scarf: Returned the Knocked Out Pokemon to its owner's hand");
         } else {
             state.discard_from_play(ko_receiver, ko_pokemon_idx);
         }
@@ -1256,6 +1285,9 @@ pub(crate) fn wrap_with_common_logic(mutation: Mutation) -> Mutation {
             let card = Card::Trainer(trainer_card.clone());
             if trainer_card.trainer_card_type == TrainerType::Stadium {
                 state.has_played_stadium = true;
+                // "Once during each player's turn" is each Stadium card's own, so the new one has
+                // not been used yet, even if the one it replaces was.
+                state.has_used_stadium = [false, false];
                 // Replaced Stadium cards go to the discard pile of the player who played them.
                 if let Some((old_stadium, old_owner)) =
                     state.set_active_stadium_for_player(action.actor, card.clone())
@@ -1314,8 +1346,12 @@ fn noop_mutation() -> Mutation {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
-    use crate::{card_ids::CardId, database::get_card_by_enum, hooks::to_playable_card};
+    use crate::{
+        actions::apply_evolve, card_ids::CardId, database::get_card_by_enum,
+        hooks::to_playable_card, test_support::get_test_game_with_board,
+    };
     use rand::SeedableRng;
 
     #[test]
@@ -1362,7 +1398,7 @@ mod tests {
     /// Player 0's Mankey is Asleep, with `num_coins` Checkup coins from Soothing Lullaby or an
     /// ordinary Sleep for `None`; a Bulbasaur waits on its Bench.
     fn mankey_asleep(num_coins: Option<usize>) -> State {
-        let game = crate::test_support::get_test_game_with_board(
+        let game = get_test_game_with_board(
             vec![
                 PlayedCard::from_id(CardId::PA017Mankey),
                 PlayedCard::from_id(CardId::A1001Bulbasaur),
@@ -1440,7 +1476,7 @@ mod tests {
         let mut state = mankey_asleep(Some(2));
         let primeape = get_card_by_enum(CardId::A1142Primeape);
         state.hands[0] = vec![primeape.clone()];
-        crate::actions::apply_evolve(0, &mut state, &primeape, 0, false);
+        apply_evolve(0, &mut state, &primeape, 0, false);
         assert!(!state.get_active(0).is_asleep());
         assert_eq!(state.get_active(0).sleep_checkup_coins(), 1);
     }

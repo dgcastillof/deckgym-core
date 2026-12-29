@@ -1,8 +1,8 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use crate::{
     card_ids::CardId,
-    database::get_card_by_enum,
+    database::{get_card_by_enum, get_card_ref_by_enum},
     models::{Card, PlayedCard, TrainerCard, TrainerType},
     State,
 };
@@ -84,6 +84,8 @@ static EVIOLITE_EFFECT: LazyLock<String> =
     LazyLock::new(|| tool_effect_text_from_card_id(CardId::C1123Eviolite));
 static LIGHT_BALL_EFFECT: LazyLock<String> =
     LazyLock::new(|| tool_effect_text_from_card_id(CardId::C1124LightBall));
+static GIANT_BOMB_EFFECT: LazyLock<String> =
+    LazyLock::new(|| tool_effect_text_from_card_id(CardId::C2084GiantBomb));
 static CLEAR_VEIL_EFFECT: LazyLock<String> =
     LazyLock::new(|| tool_effect_text_from_card_id(CardId::B4149ClearVeil));
 
@@ -103,15 +105,17 @@ pub fn has_tool(played_card: &PlayedCard, reference_tool_id: CardId) -> bool {
 /// remove *that* Tool specifically (Lum Berry and Sitrus Berry discard themselves; Metal Core
 /// Barrier is discarded at the end of the opponent's turn) rather than all of them.
 pub(crate) fn tool_position(played_card: &PlayedCard, reference_tool_id: CardId) -> Option<usize> {
-    let reference_effect = tool_effect_text_from_card_id(reference_tool_id);
+    // Borrow rather than clone: this runs for every HP and damage calculation, and cloning the
+    // reference card (name, effect text, attacks) used to dominate simulation time.
+    let reference_effect = &ensure_tool_card(get_card_ref_by_enum(reference_tool_id)).effect;
     played_card
         .attached_tools
         .iter()
-        .position(|attached_tool| ensure_tool_card(attached_tool).effect == reference_effect)
+        .position(|attached_tool| &ensure_tool_card(attached_tool).effect == reference_effect)
 }
 
 pub(crate) fn enumerate_tool_choices<'a>(
-    trainer_card: &TrainerCard,
+    trainer_card: &Arc<TrainerCard>,
     state: &'a State,
     actor: usize,
 ) -> Vec<(usize, &'a PlayedCard)> {
@@ -173,5 +177,6 @@ pub fn is_tool_effect_implemented(trainer_card: &TrainerCard) -> bool {
             || e == CLEAR_VEIL_EFFECT.as_str()
             || e == EVIOLITE_EFFECT.as_str()
             || e == LIGHT_BALL_EFFECT.as_str()
+            || e == GIANT_BOMB_EFFECT.as_str()
     )
 }

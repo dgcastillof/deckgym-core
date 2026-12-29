@@ -107,6 +107,10 @@ pub static EFFECT_ABILITY_MECHANIC_MAP: LazyLock<HashMap<&'static str, AbilityMe
                 amount: 30,
             },
         );
+        map.insert(
+            "As long as this Pokémon is in play, attacks used by your Basic Pokémon do +30 damage to your opponent's Active Pokémon.",
+            AbilityMechanic::IncreaseDamageForBasicInPlay { amount: 30 },
+        );
         // map.insert("Basic Pokémon in play (both yours and your opponent's) have no Abilities.", todo_implementation);
         map.insert(
             "During Pokémon Checkup, if this Pokémon is in the Active Spot, do 10 damage to your opponent's Active Pokémon.",
@@ -271,7 +275,10 @@ pub static EFFECT_ABILITY_MECHANIC_MAP: LazyLock<HashMap<&'static str, AbilityMe
         map.insert("Once during your turn, if this Pokémon is in the Active Spot, you may make your opponent's Active Pokémon Poisoned.", AbilityMechanic::PoisonOpponentActive);
         map.insert(
             "Once during your turn, if this Pokémon is in the Active Spot, you may draw a card.",
-            AbilityMechanic::DrawCardIfActive { amount: 1 },
+            AbilityMechanic::DrawCard {
+                amount: 1,
+                require_active: true,
+            },
         );
         map.insert(
             "Once during your turn, if this Pokémon is in the Active Spot, you may switch in 1 of your opponent's Benched Pokémon that has damage on it to the Active Spot.",
@@ -374,8 +381,19 @@ pub static EFFECT_ABILITY_MECHANIC_MAP: LazyLock<HashMap<&'static str, AbilityMe
             AbilityMechanic::DiscardTopCardOpponentDeck,
         );
         map.insert(
+            "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it.",
+            AbilityMechanic::DamageEachDamagedOpponentPokemon { amount: 10 },
+        );
+        map.insert(
             "Once during your turn, you may do 20 damage to 1 of your opponent's Pokémon.",
             AbilityMechanic::DamageOneOpponentPokemon { amount: 20 },
+        );
+        map.insert(
+            "Once during your turn, you may use this Ability. Draw a card.",
+            AbilityMechanic::DrawCard {
+                amount: 1,
+                require_active: false,
+            },
         );
         map.insert(
             "Once during your turn, you may flip a coin. If heads, switch in 1 of your opponent's Benched Pokémon to the Active Spot.",
@@ -663,6 +681,11 @@ pub static EFFECT_ABILITY_MECHANIC_MAP: LazyLock<HashMap<&'static str, AbilityMe
         map.insert(
             "Your opponent's Active Pokémon's Retreat Cost is 1 more.",
             AbilityMechanic::IncreaseRetreatCostForOpponentActive { amount: 1 },
+        );
+
+        map.insert(
+            "As long as this Pokémon is in play, each player can't attach any Pokémon Tools from their hand.",
+            AbilityMechanic::NoToolsFromHand,
         );
 
         // B2 and B2a mechanics

@@ -27,6 +27,11 @@ pub enum AbilityMechanic {
     DamageOneOpponentPokemon {
         amount: u32,
     },
+    /// Venomoth - Stinging Scales: once during your turn, do `amount` damage to each of your
+    /// opponent's Pokémon that has damage on it.
+    DamageEachDamagedOpponentPokemon {
+        amount: u32,
+    },
     IncreaseDamageIfArceusInPlay {
         amount: u32,
     },
@@ -171,6 +176,11 @@ pub enum AbilityMechanic {
         energy_type_b: EnergyType,
         amount: u32,
     },
+    /// Togekiss's Cheering Tailwind: attacks used by your Basic Pokémon do +`amount` damage to
+    /// your opponent's Active Pokémon.
+    IncreaseDamageForBasicInPlay {
+        amount: u32,
+    },
     StartTurnRandomPokemonToHand {
         energy_type: EnergyType,
     },
@@ -224,11 +234,13 @@ pub enum AbilityMechanic {
     PutRentalCardInHand {
         card_id: CardId,
     },
-    /// Team Rocket's Slowking ex's Evil Inspiration: "Once during your turn, if this Pokémon is
-    /// in the Active Spot, you may draw a card." Unlike `EndTurnDrawCardIfActive`, this is an
+    /// Pidgeot's Mach Draw: "Once during your turn, you may use this Ability. Draw a card."
+    /// `require_active` demands that the ability's holder itself be in the Active Spot (Team
+    /// Rocket's Slowking ex's Evil Inspiration). Unlike `EndTurnDrawCardIfActive`, this is an
     /// actively-used ability (offered any time during the turn, not just at its end).
-    DrawCardIfActive {
+    DrawCard {
         amount: u32,
+        require_active: bool,
     },
     /// Dustox's Variety Powder: 1 Special Condition is chosen at random from `options` and
     /// inflicted on the opponent's Active Pokémon. Conditions already affecting that Pokémon are
@@ -302,6 +314,9 @@ pub enum AbilityMechanic {
     /// refreshed by `State::refresh_ability_board_bonuses`; the suppression itself is applied by
     /// `PlayedCard::ability()` / `ability_mechanic()`, which every in-play ability lookup uses.
     BasicPokemonHaveNoAbilities,
+    /// Claydol's Seal in Clay: "As long as this Pokémon is in play, each player can't attach any
+    /// Pokémon Tools from their hand." Passive; checked by Tool move generation.
+    NoToolsFromHand,
     /// Cherubi's En-fruits-iastic: "If this Pokémon has a Pokémon Tool attached, attacks used by
     /// this Pokémon cost `amount` less [`energy_type`] Energy." Resolved in
     /// `hooks::get_attack_cost`.

@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use deckgym::{
     actions::{Action, SimpleAction},
     card_ids::CardId,
-    models::{Card, PlayedCard, StatusCondition, TrainerCard},
+    models::{Card, PlayedCard, StatusCondition, TrainerCard, TrainerType},
     test_support::get_initialized_game,
 };
 
@@ -19,16 +21,16 @@ fn test_pokemon_center_lady_heals_30_damage() {
     );
 
     // Add Pokemon Center Lady to hand
-    let pokemon_center_lady = Card::Trainer(TrainerCard {
+    let pokemon_center_lady = Card::Trainer(Arc::new(TrainerCard {
         id: "A2b 070".to_string(),
-        trainer_card_type: deckgym::models::TrainerType::Supporter,
+        trainer_card_type: TrainerType::Supporter,
         name: "Pokémon Center Lady".to_string(),
         effect:
             "Heal 30 damage from 1 of your Pokémon, and it recovers from all Special Conditions."
                 .to_string(),
         rarity: "◊◊".to_string(),
         booster_pack: "Shining Revelry (A2b)".to_string(),
-    });
+    }));
     state.hands[0].push(pokemon_center_lady.clone());
     game.set_state(state);
 
@@ -88,16 +90,16 @@ fn test_pokemon_center_lady_cures_poisoned() {
     state.apply_status_condition(0, 0, StatusCondition::Poisoned);
 
     // Add Pokemon Center Lady to hand
-    let pokemon_center_lady = Card::Trainer(TrainerCard {
+    let pokemon_center_lady = Card::Trainer(Arc::new(TrainerCard {
         id: "A2b 070".to_string(),
-        trainer_card_type: deckgym::models::TrainerType::Supporter,
+        trainer_card_type: TrainerType::Supporter,
         name: "Pokémon Center Lady".to_string(),
         effect:
             "Heal 30 damage from 1 of your Pokémon, and it recovers from all Special Conditions."
                 .to_string(),
         rarity: "◊◊".to_string(),
         booster_pack: "Shining Revelry (A2b)".to_string(),
-    });
+    }));
     state.hands[0].push(pokemon_center_lady.clone());
     game.set_state(state);
 
@@ -155,16 +157,16 @@ fn test_pokemon_center_lady_heals_and_cures_together() {
     state.apply_status_condition(0, 0, StatusCondition::Asleep);
 
     // Add Pokemon Center Lady to hand
-    let pokemon_center_lady = Card::Trainer(TrainerCard {
+    let pokemon_center_lady = Card::Trainer(Arc::new(TrainerCard {
         id: "A2b 089".to_string(),
-        trainer_card_type: deckgym::models::TrainerType::Supporter,
+        trainer_card_type: TrainerType::Supporter,
         name: "Pokémon Center Lady".to_string(),
         effect:
             "Heal 30 damage from 1 of your Pokémon, and it recovers from all Special Conditions."
                 .to_string(),
         rarity: "☆☆".to_string(),
         booster_pack: "Shining Revelry (A2b)".to_string(),
-    });
+    }));
     state.hands[0].push(pokemon_center_lady.clone());
     game.set_state(state);
 

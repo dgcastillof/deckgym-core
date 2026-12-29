@@ -1,4 +1,5 @@
 use core::panic;
+use std::{collections::HashSet, iter, mem, sync::Arc};
 
 use log::debug;
 use rand::{rngs::StdRng, Rng};
@@ -12,6 +13,7 @@ use crate::{
         apply_trainer_action::forecast_trainer_action,
         effect_ability_mechanic_map::ability_mechanic_from_effect,
         outcomes::Outcomes,
+        resolve_pending_coin_reflip,
         shared_mutations::{
             pokemon_search_outcomes, search_and_bench_by_name, tool_search_outcomes,
         },
@@ -62,6 +64,9 @@ fn forecast_ability_by_mechanic(
             heal_one_your_pokemon_ex_and_discard_random_energy(*amount)
         }
         AbilityMechanic::DamageOneOpponentPokemon { amount } => damage_one_opponent(*amount),
+        AbilityMechanic::DamageEachDamagedOpponentPokemon { amount } => {
+            damage_each_damaged_opponent(*amount)
+        }
         AbilityMechanic::IncreaseDamageIfArceusInPlay { .. } => {
             panic!("IncreaseDamageIfArceusInPlay is a passive ability")
         }
@@ -168,7 +173,8 @@ fn forecast_ability_by_mechanic(
             panic!("IncreaseDamageWhenRemainingHpAtMost is a passive ability")
         }
         AbilityMechanic::IncreaseDamageForTypeInPlay { .. }
-        | AbilityMechanic::IncreaseDamageForTwoTypesInPlay { .. } => {
+        | AbilityMechanic::IncreaseDamageForTwoTypesInPlay { .. }
+        | AbilityMechanic::IncreaseDamageForBasicInPlay { .. } => {
             panic!("Type damage bonus mechanics are passive abilities")
         }
         AbilityMechanic::StartTurnRandomPokemonToHand { .. } => {
@@ -227,7 +233,7 @@ fn forecast_ability_by_mechanic(
         AbilityMechanic::ConfuseOpponentActive => confuse_opponent_active(),
         AbilityMechanic::BurnOpponentActive => burn_opponent_active(),
         AbilityMechanic::PutRentalCardInHand { card_id } => put_rental_card_in_hand(*card_id),
-        AbilityMechanic::DrawCardIfActive { amount } => draw_card_if_active(*amount),
+        AbilityMechanic::DrawCard { amount, .. } => draw_cards(*amount),
         AbilityMechanic::RandomStatusConditionToOpponentActive { options } => {
             random_status_condition_to_opponent_active(state, action.actor, options)
         }
@@ -260,6 +266,7 @@ fn forecast_ability_by_mechanic(
         AbilityMechanic::PreventOpponentAttackEffectsOnSelf => {
             panic!("PreventOpponentAttackEffectsOnSelf is a passive ability")
         }
+        AbilityMechanic::NoToolsFromHand => panic!("NoToolsFromHand is a passive ability"),
         AbilityMechanic::BasicPokemonHaveNoAbilities => {
             panic!("BasicPokemonHaveNoAbilities is a passive ability")
         }
@@ -420,7 +427,7 @@ fn forecast_ability_by_mechanic(
 fn coin_reflip_ability() -> Outcomes {
     Outcomes::single_fn(move |rng, state, _action| {
         if let Some(pending) = state.take_pending_coin_reflip() {
-            crate::actions::resolve_pending_coin_reflip(rng, state, pending, true);
+            resolve_pending_coin_reflip(rng, state, pending, true);
         }
     })
 }
@@ -517,6 +524,32 @@ fn damage_one_opponent(amount: u32) -> Outcomes {
         state
             .move_generation_stack
             .push((action.actor, possible_moves));
+    })
+}
+
+fn damage_each_damaged_opponent(amount: u32) -> Outcomes {
+    Outcomes::single_fn(move |_rng, state, action| {
+        let SimpleAction::UseAbility {
+            in_play_idx: attacking_idx,
+        } = action.action
+        else {
+            panic!("Ability should be triggered by UseAbility action");
+        };
+
+        let opponent = (action.actor + 1) % 2;
+        let targets = state
+            .enumerate_in_play_pokemon(opponent)
+            .filter(|(_, pokemon)| pokemon.is_damaged())
+            .map(|(in_play_idx, _)| (amount, opponent, in_play_idx))
+            .collect::<Vec<_>>();
+        state.move_generation_stack.push((
+            action.actor,
+            vec![SimpleAction::ApplyDamage {
+                attacking_ref: (action.actor, attacking_idx),
+                targets,
+                is_from_active_attack: false,
+            }],
+        ));
     })
 }
 
@@ -655,8 +688,8 @@ fn poison_opponent_active() -> Outcomes {
     })
 }
 
-/// Team Rocket's Slowking ex's Evil Inspiration: draw `amount` cards.
-fn draw_card_if_active(amount: u32) -> Outcomes {
+/// Pidgeot's Mach Draw / Team Rocket's Slowking ex's Evil Inspiration: draw `amount` cards.
+fn draw_cards(amount: u32) -> Outcomes {
     Outcomes::single_fn(move |_rng, state, action| {
         for _ in 0..amount {
             state.maybe_draw_card(action.actor);
@@ -768,8 +801,9 @@ fn coin_flip_sleep_opponent_active() -> Outcomes {
 }
 
 /// Galarian Perrserker's Dig Up: put `amount` random Pokémon Tool cards from the discard pile
-/// into hand. Every unordered combination of that size is its own equally likely branch, so the
-/// randomness is visible in the forecast (cf. `card_search_outcomes_with_filter_multiple`).
+/// into hand, or as many as fit. Every unordered combination of that size is its own equally likely
+/// branch, so the randomness is visible in the forecast (cf.
+/// `card_search_outcomes_with_filter_multiple`).
 fn put_random_tools_from_discard_to_hand(actor: usize, state: &State, amount: usize) -> Outcomes {
     let tools: Vec<Card> = state.discard_piles[actor]
         .iter()
@@ -782,20 +816,15 @@ fn put_random_tools_from_discard_to_hand(actor: usize, state: &State, amount: us
         return Outcomes::single_fn(|_, _, _| {});
     }
 
-    let combinations = generate_combinations(&tools, amount.min(tools.len()));
+    let amount = amount.min(tools.len()).min(state.hand_room(actor));
+    let combinations = generate_combinations(&tools, amount);
     let probabilities = vec![1.0 / combinations.len() as f64; combinations.len()];
     let mutations: Mutations = combinations
         .into_iter()
         .map(|combo| -> Mutation {
             Box::new(move |_, state, action| {
                 for card in &combo {
-                    if let Some(idx) = state.discard_piles[action.actor]
-                        .iter()
-                        .position(|c| c == card)
-                    {
-                        state.discard_piles[action.actor].remove(idx);
-                        state.hands[action.actor].push(card.clone());
-                    }
+                    state.transfer_card_from_discard_to_hand(action.actor, card);
                 }
             })
         })
@@ -804,16 +833,20 @@ fn put_random_tools_from_discard_to_hand(actor: usize, state: &State, amount: us
 }
 
 /// Raticate's Treasure Collecting: look at the top `amount` cards of the deck, keep every Item
-/// card and shuffle the rest back in.
+/// card that fits in the hand and shuffle the rest back in.
 fn take_items_from_top_of_deck(amount: usize) -> Outcomes {
     Outcomes::single_fn(move |rng, state, action| {
+        let mut room = state.hand_room(action.actor);
         let deck = &mut state.decks[action.actor];
         let take = amount.min(deck.cards.len());
         let looked_at: Vec<Card> = deck.cards.drain(..take).collect();
         let mut put_back = Vec::new();
         for card in looked_at {
             match &card {
-                Card::Trainer(trainer) if trainer.trainer_card_type == TrainerType::Item => {
+                Card::Trainer(trainer)
+                    if trainer.trainer_card_type == TrainerType::Item && room > 0 =>
+                {
+                    room -= 1;
                     state.hands[action.actor].push(card)
                 }
                 _ => put_back.push(card),
@@ -828,7 +861,7 @@ fn take_items_from_top_of_deck(amount: usize) -> Outcomes {
 /// pile, so each distinct candidate becomes a choice on the move-generation stack.
 fn put_supporter_from_discard_to_hand() -> Outcomes {
     Outcomes::single_fn(|_rng, state, action| {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let choices: Vec<SimpleAction> = state.discard_piles[action.actor]
             .iter()
             .filter(|card| {
@@ -848,7 +881,7 @@ fn put_supporter_from_discard_to_hand() -> Outcomes {
 fn opponent_shuffle_hand_and_draw_per_remaining_point() -> Outcomes {
     Outcomes::single_fn(|rng, state, action| {
         let opponent = (action.actor + 1) % 2;
-        let hand: Vec<Card> = std::mem::take(&mut state.hands[opponent]);
+        let hand: Vec<Card> = mem::take(&mut state.hands[opponent]);
         state.decks[opponent].cards.extend(hand);
         state.decks[opponent].shuffle(false, rng);
         let remaining_points = POINTS_TO_WIN.saturating_sub(state.points[opponent]);
@@ -896,7 +929,7 @@ fn use_random_opponent_supporter_effect(actor: usize, state: &State) -> Outcomes
 /// now: implemented (`trainer_move_generation_implementation` returns `Some`) and currently
 /// playable (it returns a non-empty action list). Duplicated copies are kept so that holding two
 /// of the same Supporter doubles its chance of being picked.
-fn copyable_opponent_supporters(actor: usize, state: &State) -> Vec<TrainerCard> {
+fn copyable_opponent_supporters(actor: usize, state: &State) -> Vec<Arc<TrainerCard>> {
     let opponent = (actor + 1) % 2;
     state.hands[opponent]
         .iter()
@@ -963,7 +996,7 @@ fn move_all_typed_energy_to_self(self_idx: usize, energy_type: EnergyType) -> Ou
         if let Some(pokemon) = state.in_play_pokemon[action.actor][self_idx].as_mut() {
             pokemon
                 .attached_energy
-                .extend(std::iter::repeat_n(energy_type, gathered));
+                .extend(iter::repeat_n(energy_type, gathered));
         }
     })
 }
@@ -1140,7 +1173,7 @@ fn discard_from_hand_to_draw_card() -> Outcomes {
         state.queue_draw_action(action.actor, 1);
         // Push discard choices (executed first since pushed last onto LIFO stack)
         let hand_cards: Vec<Card> = state.hands[action.actor].to_vec();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         let choices: Vec<SimpleAction> = hand_cards
             .into_iter()
             .filter(|card| seen.insert(card.clone()))
@@ -1238,6 +1271,8 @@ fn move_all_typed_energy_from_bench_to_active(
 
 #[cfg(test)]
 mod tests {
+    use std::panic;
+
     use super::*;
 
     #[test]
@@ -1252,7 +1287,7 @@ mod tests {
             energy_type: EnergyType::Lightning,
         };
 
-        let result = std::panic::catch_unwind(|| {
+        let result = panic::catch_unwind(|| {
             forecast_ability_by_mechanic(&mechanic, &state, &action, 1);
         });
         assert!(result.is_ok());

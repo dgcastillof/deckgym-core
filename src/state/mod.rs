@@ -11,14 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::Hash;
 
 use crate::{
-    actions::abilities::AbilityMechanic,
-    actions::SimpleAction,
+    actions::{abilities::AbilityMechanic, Action, SimpleAction},
+    card_ids::CardId,
     deck::Deck,
     effects::{CardEffect, TurnEffect},
     models::{Card, EnergyType, StatusCondition},
     move_generation,
     stadiums::is_starting_plains_active,
-    tools::has_tool,
+    tools::{has_tool, tool_position},
 };
 
 pub use played_card::{has_serperior_jungle_totem, PlayedCard};
@@ -94,7 +94,7 @@ pub struct State {
     pub(crate) has_played_support: bool,
     pub(crate) has_played_stadium: bool, // Only 1 Stadium card may be played per turn
     pub(crate) has_retreated: bool,
-    pub has_used_stadium: [bool; 2], // Tracks if each player has used the stadium this turn
+    pub has_used_stadium: [bool; 2], // Tracks if each player has used the Stadium in play this turn
     // Tracks if each player has used a Victory Star Ability (Victini) this turn. The card text
     // says "You can't use more than 1 Victory Star Ability each turn.", so this is per-player and
     // not per-Victini.
@@ -347,8 +347,15 @@ impl State {
         self.hands[player].iter().filter(|card| card.is_support())
     }
 
+    /// How many more cards fit in `player`'s hand: "A player can only have up to 10 cards in their
+    /// hand." A card that doesn't fit stays where it is, however it would get there ("Hand full;
+    /// unable to draw cards", "Hand full; unable to return card").
+    pub(crate) fn hand_room(&self, player: usize) -> usize {
+        10usize.saturating_sub(self.hands[player].len())
+    }
+
     pub(crate) fn maybe_draw_card(&mut self, player: usize) {
-        if self.hands[player].len() >= 10 {
+        if self.hand_room(player) == 0 {
             debug!(
                 "Player {} cannot draw a card, hand is full (10 cards)",
                 player + 1
@@ -369,7 +376,23 @@ impl State {
         }
     }
 
+    /// Moves `card` from the discard pile to the hand, if it is there and fits.
+    pub(crate) fn transfer_card_from_discard_to_hand(&mut self, player: usize, card: &Card) {
+        if self.hand_room(player) == 0 {
+            debug!("Hand full; {card} stays in the discard pile");
+            return;
+        }
+        if let Some(pos) = self.discard_piles[player].iter().position(|c| c == card) {
+            let card = self.discard_piles[player].remove(pos);
+            self.hands[player].push(card);
+        }
+    }
+
     pub(crate) fn transfer_card_from_deck_to_hand(&mut self, player: usize, card: &Card) {
+        if self.hand_room(player) == 0 {
+            debug!("Hand full; {card} stays in the deck");
+            return;
+        }
         // Remove from deck and add to hand
         let pos = self.decks[player]
             .cards
@@ -613,7 +636,7 @@ impl State {
         self.in_play_pokemon[player][in_play_idx]
             .as_ref()
             .is_some_and(|pokemon| {
-                has_tool(pokemon, crate::card_ids::CardId::B4149ClearVeil)
+                has_tool(pokemon, CardId::B4149ClearVeil)
                     || pokemon.has_ability(&AbilityMechanic::PreventOpponentAttackEffectsOnSelf)
             })
     }
@@ -681,9 +704,7 @@ impl State {
 
         // Steel Apron: "The [M] Pokémon this card is attached to ... can't be affected by any
         // Special Conditions." The immunity only applies to a [M] holder.
-        if has_tool(pokemon, crate::card_ids::CardId::A4153SteelApron)
-            && pokemon.is_type(EnergyType::Metal)
-        {
+        if has_tool(pokemon, CardId::A4153SteelApron) && pokemon.is_type(EnergyType::Metal) {
             debug!("Steel Apron: Pokémon is immune to status conditions");
             return;
         }
@@ -793,17 +814,26 @@ impl State {
 
     /// Like `discard_from_play`, but the Pokémon itself (and its evolution chain) goes to its
     /// owner's hand instead of the discard pile. Any attached Tool and Energy still go to the
-    /// discard — only the Pokémon cards are rescued (e.g. Rescue Scarf).
-    pub(crate) fn return_from_play_to_hand(&mut self, player: usize, in_play_idx: usize) {
+    /// discard — only the Pokémon cards are rescued (e.g. Rescue Scarf). Returns false, and leaves
+    /// the Pokémon in play, if they don't all fit in the hand.
+    #[must_use]
+    pub(crate) fn return_from_play_to_hand(&mut self, player: usize, in_play_idx: usize) -> bool {
         let played_card = self.in_play_pokemon[player][in_play_idx]
-            .take()
-            .expect("There should be a Pokemon to return to hand");
+            .as_ref()
+            .expect("There should be a Pokemon to return to hand")
+            .clone();
         let mut cards_to_hand = played_card.cards_behind.clone();
         cards_to_hand.push(played_card.card.clone());
+        if cards_to_hand.len() > self.hand_room(player) {
+            debug!("Hand full; unable to return {}", played_card.card);
+            return false;
+        }
+        self.in_play_pokemon[player][in_play_idx] = None;
         self.hands[player].extend(cards_to_hand);
         self.discard_piles[player].extend(played_card.attached_tools.iter().cloned());
         self.discard_energies[player].extend(played_card.attached_energy.iter().cloned());
         self.refresh_double_grass_bonus_for_player(player);
+        true
     }
 
     /// Removes every Tool attached to a Pokémon and puts them into the discard pile. This is the
@@ -840,12 +870,12 @@ impl State {
         &mut self,
         player: usize,
         in_play_idx: usize,
-        tool_id: crate::card_ids::CardId,
+        tool_id: CardId,
     ) {
         let pokemon = self.in_play_pokemon[player][in_play_idx]
             .as_ref()
             .expect("Pokemon should be there if discarding tool");
-        let tool_idx = crate::tools::tool_position(pokemon, tool_id)
+        let tool_idx = tool_position(pokemon, tool_id)
             .expect("Expected the tool to be attached when discarding it");
         self.discard_tool_at(player, in_play_idx, tool_idx);
     }
@@ -1044,7 +1074,7 @@ impl State {
 
     /// Generate all possible actions for the current game state.
     /// Returns a tuple of (actor, actions) where actor is the player who must act.
-    pub fn generate_possible_actions(&self) -> (usize, Vec<crate::actions::Action>) {
+    pub fn generate_possible_actions(&self) -> (usize, Vec<Action>) {
         move_generation::generate_possible_actions(self)
     }
 }

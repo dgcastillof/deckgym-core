@@ -1,12 +1,14 @@
+use std::sync::Arc;
+
 use deckgym::{
     actions::{Action, SimpleAction},
     card_ids::CardId,
     database::get_card_by_enum,
-    models::{Card, EnergyType, PlayedCard},
+    models::{Card, EnergyType, PlayedCard, TrainerCard},
     test_support::get_initialized_game,
 };
 
-fn mallow_card() -> deckgym::models::TrainerCard {
+fn mallow_card() -> Arc<TrainerCard> {
     match get_card_by_enum(CardId::A3154Mallow) {
         Card::Trainer(trainer_card) => trainer_card,
         _ => panic!("Mallow should be a Trainer card"),

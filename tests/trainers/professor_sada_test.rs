@@ -1,3 +1,5 @@
+use std::{collections::HashSet, sync::Arc};
+
 use deckgym::{
     actions::{Action, SimpleAction},
     card_ids::CardId,
@@ -6,7 +8,7 @@ use deckgym::{
     test_support::get_initialized_game,
 };
 
-fn make_sada_trainer_card() -> TrainerCard {
+fn make_sada_trainer_card() -> Arc<TrainerCard> {
     match get_card_by_enum(CardId::B3a072ProfessorSada) {
         Card::Trainer(tc) => tc,
         _ => panic!("Expected trainer card"),
@@ -296,7 +298,7 @@ fn test_sada_attaches_energies_and_clears_discard() {
         .as_ref()
         .expect("Active should exist");
     assert_eq!(active.attached_energy.len(), 3);
-    let attached: std::collections::HashSet<_> = active.attached_energy.iter().collect();
+    let attached: HashSet<_> = active.attached_energy.iter().collect();
     assert!(attached.contains(&EnergyType::Fire));
     assert!(attached.contains(&EnergyType::Water));
     assert!(attached.contains(&EnergyType::Grass));

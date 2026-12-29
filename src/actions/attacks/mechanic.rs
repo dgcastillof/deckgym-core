@@ -172,6 +172,9 @@ pub enum Mechanic {
         num_coins: usize,
     },
     DiscardOpponentActiveToolsBeforeDamage,
+    /// Machamp's Goal-Saving Chop: damage, then during the opponent's next turn they can't get
+    /// any points (from Knock Outs).
+    DamageAndOpponentCantGetPointsNextTurn,
     ExtraDamageIfEx {
         extra_damage: u32,
     },
@@ -564,6 +567,11 @@ pub enum Mechanic {
     ExtraDamageIfMovedFromBench {
         extra_damage: u32,
     },
+    /// Alolan Raichu's Zip-Zap Surfing: if this Pokémon moved from the Bench to the Active Spot
+    /// this turn, the opponent's Active Pokémon is also affected by `condition`.
+    DamageAndStatusIfMovedFromBench {
+        condition: StatusCondition,
+    },
     ExtraDamageIfEvolvedThisTurn {
         extra_damage: u32,
     },
@@ -608,6 +616,11 @@ pub enum Mechanic {
         count: usize,
     },
     ExtraDamagePerSpecificEnergy {
+        energy_type: EnergyType,
+        damage_per_energy: u32,
+    },
+    /// Damage is `damage_per_energy` for each matching Energy on this Pokémon; ignores the fixed damage.
+    DamagePerSpecificEnergy {
         energy_type: EnergyType,
         damage_per_energy: u32,
     },
@@ -805,7 +818,8 @@ pub enum Mechanic {
     },
     /// Dewgong's Dual Blizzard: discard the listed Energy from the attacking Pokémon, then deal
     /// `damage` to each of 2 of the opponent's Pokémon of the attacker's choice (all of them if
-    /// fewer than 2 are in play).
+    /// fewer than 2 are in play). `energies` is empty for attacks that discard nothing
+    /// (Dragapult's Dragon Darts).
     SelfDiscardEnergyAndDamageTwoOpponentPokemon {
         energies: Vec<EnergyType>,
         damage: u32,
@@ -827,6 +841,9 @@ pub enum Mechanic {
     /// among the opponent's Active Spot and Bench; whatever occupies that spot at the end of the
     /// opponent's next turn is Knocked Out outright. The knock-out twin of `DelayedSpotDamage`.
     SelfDiscardAllEnergyAndDelayedSpotKnockOut,
+    /// Jirachi's Doom Desire: discard all Energy from the attacking Pokémon; at the end of the
+    /// opponent's next turn, the Defending Pokémon (not its spot) is Knocked Out outright.
+    SelfDiscardAllEnergyAndDelayedKnockOut,
     /// Ultra Necrozma ex's Shoegaze: discard the top `count` cards of BOTH players' decks.
     DiscardTopEachPlayerDeck {
         count: usize,
@@ -848,6 +865,13 @@ pub enum Mechanic {
     },
     /// Aipom's Imitate: draw until your hand holds as many cards as your opponent's.
     DrawUntilHandMatchesOpponent,
+    /// Sinistea's Dual Draw: each player draws a card.
+    EachPlayerDrawsCard,
+    /// Polteageist's Poltergeist: damage for each Trainer card in the opponent's hand.
+    DamagePerTrainerInOpponentHand {
+        damage_per_trainer: u32,
+    },
+
     /// Bewear's Superpowered Hug: flip `num_coins`; if every one is heads, the opponent's Active
     /// Pokémon is Knocked Out (so the attacker scores the point).
     AllHeadsKnockOutOpponentActive {
@@ -1192,9 +1216,13 @@ pub enum Mechanic {
         times: usize,
         damage_per_hit: u32,
     },
-    /// Team Rocket's Slowpoke's Scavenge: put a random Item card from your discard pile into
-    /// your hand.
-    RandomItemFromDiscardToHand,
+    /// Team Rocket's Slowpoke's Scavenge / Lechonk's Follow the Scent: put a random card of
+    /// `trainer_type` (`None` for any card) from your discard pile into your hand. With
+    /// `coin_flip`, only if the coin is heads.
+    RandomCardFromDiscardToHand {
+        trainer_type: Option<TrainerType>,
+        coin_flip: bool,
+    },
     /// Golurk's Heavy Rocket / Team Rocket's Wobbuffet's Rocket Frenzy: reveal the top `count`
     /// cards of your deck, deal `damage_per_match` for each revealed card matching `criterion`,
     /// then shuffle the revealed cards back in. The attack's `fixed_damage` is the per-match

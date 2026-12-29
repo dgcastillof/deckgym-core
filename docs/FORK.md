@@ -63,6 +63,13 @@ comentarios del 4.12. `card_status`: 4577 cartas, 0 incompletas. El exe se compi
 (sha256 `4fb9173f5e19`) y el 16/11 tcgpocket lo adopto para lo nuevo: `target/release/deckgym.exe` es ese exe. El
 anterior (`093d235308f2`, build de 210ddf4) quedo en `target/exe-093d2353/deckgym.exe`; lo publicado conserva su
 `engineCommit` hasta la proxima expansion. Partida a partida dan lo mismo en el top 20 (`benchmarks/motor-2026-11.json`).
+Merge del 2026-12-29: `upstream/main` en 39d89cf (v1.1.0: C2 y promos nuevas, #444 y #445 de velocidad, #460 a #463).
+Conflictos en `src/main.rs` (imports y ramas de `--stats-json`/`--value-dataset`), `src/simulate.rs` y
+`tests/pokemon/mod.rs`. Upstream ahora tambien deriva la semilla por partida (`seed + i`); se conserva la nuestra
+(`seed * impar + i`) para que lo ya corrido siga siendo comparable, y `tests/engine/simulation_seed_test.rs` prueba esa.
+`card_status`: 0 incompletas. Compilado en `target/step-c2/`, copia en `target/exe-c2/`; `target/release` es ese exe
+(sha256 `6d6550a4a392`) y el anterior (`4fb9173f5e19`) queda en `target/exe-4fb9173f/`. En 6 pares del meta del 10/11
+(p2, 40 partidas) da las mismas partidas que el anterior y tarda 29 s contra 92 s.
 6. **Modo cuestionario del visor** (`viewer/src/quiz/`, plugin `/quiz/` en `viewer/vite.config.ts`, step 3.6): muestra
    posiciones de `scripts/deckgym-quiz.mjs` de tcgpocket sin la jugada del bot y guarda las respuestas.
 7. **Valor aprendido** (paso 3.5 de tcgpocket): `simulate --value-dataset <archivo.jsonl>` (`src/value_dataset.rs`)

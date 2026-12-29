@@ -67,6 +67,10 @@ pub enum CardEffect {
     DelayedDamage {
         amount: u32,
     },
+    /// Jirachi's Doom Desire: this Pokémon is Knocked Out outright at the end of its owner's turn.
+    /// Unlike `TurnEffect::DelayedSpotKnockOut` it sits on the Pokémon, so leaving the Active Spot
+    /// removes it.
+    DelayedKnockOut,
     /// If this Pokémon is damaged by an attack while in the Active Spot, deal `amount`
     /// damage to the Attacking Pokémon (e.g. Alolan Sandslash's Spike Armor). Temporary
     /// counterpart to RockyHelmet's always-on recoil.
@@ -128,6 +132,11 @@ pub enum CardEffect {
 pub enum TurnEffect {
     NoSupportCards,
     NoItemCards,
+    /// `player` can't get any points (Machamp's Goal-Saving Chop). Only consulted while it is
+    /// `player`'s own turn, so it never blocks points the other player earns on their turn.
+    NoPoints {
+        player: usize,
+    },
     NoTrainerCards,
     NoEnergyFromZoneToActive,
     ReducedRetreatCost {
@@ -155,6 +164,12 @@ pub enum TurnEffect {
     /// `ReducedDamageForSpecificPokemon`; like those it covers Benched Pokémon too, since the
     /// wording is "all of your Pokémon".
     ReducedDamageForAllPokemon {
+        amount: u32,
+        player: usize,
+    },
+    /// All of `player`'s Basic Pokémon take `amount` less damage from attacks from the
+    /// opponent's Pokémon (Young Expeditioner). Covers Benched Pokémon too.
+    ReducedDamageForBasicPokemon {
         amount: u32,
         player: usize,
     },

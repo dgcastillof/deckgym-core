@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read};
+use std::{collections::HashSet, fs, fs::File, io::Read};
 
 use clap::Parser;
 
@@ -133,7 +133,7 @@ fn print_database(card_map: &IndexMap<String, Card>) {
     println!("// This is code generated from the database.json by card_enum_generator.rs. Do not edit manually.");
     println!();
     println!("use std::collections::HashMap;");
-    println!("use std::sync::LazyLock;");
+    println!("use std::sync::{{Arc, LazyLock}};");
     println!();
     println!("use crate::{{");
     println!("    card_ids::CardId,");
@@ -163,18 +163,25 @@ fn print_database(card_map: &IndexMap<String, Card>) {
         println!("}}");
         println!();
     }
-    println!("pub fn get_card_by_enum(id: CardId) -> Card {{");
+    println!(
+        "/// Borrows a card from the database. Prefer this over `get_card_by_enum` in hot paths:"
+    );
+    println!("/// cloning a `Card` copies its name, effect text and attacks.");
+    println!("pub fn get_card_ref_by_enum(id: CardId) -> &'static Card {{");
     println!("    DATABASE");
     println!("        .get(&id)");
     println!("        .unwrap_or_else(|| panic!(\"Missing generated card for {{:?}}\", id))");
-    println!("        .clone()");
+    println!("}}");
+    println!();
+    println!("pub fn get_card_by_enum(id: CardId) -> Card {{");
+    println!("    get_card_ref_by_enum(id).clone()");
     println!("}}");
 }
 
 fn print_card_insert(enum_name: &str, card: &Card) {
     match card {
         Card::Pokemon(pokemon_card) => {
-            println!("    map.insert(CardId::{enum_name}, Card::Pokemon(PokemonCard {{");
+            println!("    map.insert(CardId::{enum_name}, Card::Pokemon(Arc::new(PokemonCard {{");
             println!("            id: \"{}\".to_string(),", pokemon_card.id);
             println!("            name: \"{}\".to_string(),", pokemon_card.name);
             println!("            stage: {},", pokemon_card.stage);
@@ -212,10 +219,10 @@ fn print_card_insert(enum_name: &str, card: &Card) {
                 "            booster_pack: \"{}\".to_string(),",
                 pokemon_card.booster_pack
             );
-            println!("        }}));");
+            println!("        }})));");
         }
         Card::Trainer(trainer_card) => {
-            println!("    map.insert(CardId::{enum_name}, Card::Trainer(TrainerCard {{");
+            println!("    map.insert(CardId::{enum_name}, Card::Trainer(Arc::new(TrainerCard {{");
             println!("            id: \"{}\".to_string(),", trainer_card.id);
             println!("            name: \"{}\".to_string(),", trainer_card.name);
             println!(
@@ -234,7 +241,7 @@ fn print_card_insert(enum_name: &str, card: &Card) {
                 "            trainer_card_type: TrainerType::{:?},",
                 trainer_card.trainer_card_type
             );
-            println!("        }}));");
+            println!("        }})));");
         }
     }
     // TODO: AttackIds and AbilitiesIds
@@ -338,8 +345,8 @@ fn print_attack_map(card_map: &IndexMap<String, Card>) {
 }
 
 fn print_incremental_attack_map(card_map: &IndexMap<String, Card>, existing_path: &str) {
-    let existing_contents = std::fs::read_to_string(existing_path)
-        .expect("expected effect_mechanic_map.rs to be readable");
+    let existing_contents =
+        fs::read_to_string(existing_path).expect("expected effect_mechanic_map.rs to be readable");
     let existing_effects = extract_existing_effect_texts(&existing_contents);
 
     // Collect all unique attack effect texts
@@ -417,7 +424,7 @@ fn print_ability_map(card_map: &IndexMap<String, Card>) {
 }
 
 fn print_incremental_ability_map(card_map: &IndexMap<String, Card>, existing_path: &str) {
-    let existing_contents = std::fs::read_to_string(existing_path)
+    let existing_contents = fs::read_to_string(existing_path)
         .expect("expected effect_ability_mechanic_map.rs to be readable");
     let existing_effects = extract_existing_effect_texts(&existing_contents);
 
@@ -475,8 +482,8 @@ fn normalize_unicode_escapes(text: &str) -> String {
     result
 }
 
-fn extract_existing_effect_texts(contents: &str) -> std::collections::HashSet<String> {
-    let mut results = std::collections::HashSet::new();
+fn extract_existing_effect_texts(contents: &str) -> HashSet<String> {
+    let mut results = HashSet::new();
     let bytes = contents.as_bytes();
     let mut index = 0;
     while let Some(pos) = contents[index..].find("map.insert") {

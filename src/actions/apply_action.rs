@@ -1,7 +1,9 @@
 use std::{
+    cmp,
+    cmp::Ordering,
     collections::{hash_map::DefaultHasher, HashMap},
     hash::{Hash, Hasher},
-    panic,
+    mem, panic,
 };
 
 use log::debug;
@@ -17,11 +19,13 @@ use crate::{
         },
         attack_helpers::{active_energy_to_bench_choices, energy_blender_choices},
     },
+    card_ids::CardId,
     effects::{CardEffect, TurnEffect},
     hooks::{
         get_retreat_cost, on_bench_from_hand, on_evolve, to_playable_card, DamageModifierContext,
     },
     models::{Card, EnergyType},
+    perf_watch,
     state::{PendingCoinReflip, State},
     tools,
 };
@@ -43,7 +47,7 @@ use super::{
 /// and then chooses one of them to apply. This is so that bot implementations can re-use the
 /// `forecast_action` function.
 pub fn apply_action(rng: &mut StdRng, state: &mut State, action: &Action) {
-    let _watch = crate::perf_watch::watch("apply_action", state, Some(action));
+    let _watch = perf_watch::watch("apply_action", state, Some(action));
     // Play samples from the exact distribution; only search sees the capped forecast.
     let outcomes = forecast_action_exact(state, action);
 
@@ -212,7 +216,7 @@ pub fn forecast_action(state: &State, action: &Action) -> Outcomes {
 
 /// Every possible result of `action` with its probability, however many there are.
 pub fn forecast_action_exact(state: &State, action: &Action) -> Outcomes {
-    let mut watch = crate::perf_watch::watch("forecast_action", state, Some(action));
+    let mut watch = perf_watch::watch("forecast_action", state, Some(action));
     let outcomes = forecast_action_unwatched(state, action);
     watch.branches(outcomes.len());
     outcomes
@@ -811,9 +815,7 @@ fn apply_attach_tool(state: &mut State, actor: usize, in_play_idx: usize, tool_c
     pokemon.attach_tool(tool_card.clone());
 
     // Steel Apron: "...recovers from all Special Conditions..." only for a [M] holder.
-    if tools::has_tool(pokemon, crate::card_ids::CardId::A4153SteelApron)
-        && pokemon.is_type(crate::models::EnergyType::Metal)
-    {
+    if tools::has_tool(pokemon, CardId::A4153SteelApron) && pokemon.is_type(EnergyType::Metal) {
         pokemon.cure_status_conditions();
     }
 }
@@ -1009,7 +1011,7 @@ fn apply_move_active_energy_to_bench(
     };
     let attached = &mut active.attached_energy;
     let moved: Vec<EnergyType> = match amount {
-        None => std::mem::take(attached),
+        None => mem::take(attached),
         Some(n) => {
             let take = (n as usize).min(attached.len());
             attached.split_off(attached.len() - take)
@@ -1101,15 +1103,10 @@ fn apply_move_energy_and_reoffer(
 }
 
 fn apply_return_pokemon_to_hand(acting_player: usize, state: &mut State, in_play_idx: usize) {
-    let played_card = state.in_play_pokemon[acting_player][in_play_idx]
-        .take()
-        .expect("Pokemon should be there if returning to hand");
-    let mut cards_to_collect = played_card.cards_behind.clone();
-    cards_to_collect.push(played_card.card.clone());
-    state.hands[acting_player].extend(cards_to_collect);
+    let returned = state.return_from_play_to_hand(acting_player, in_play_idx);
 
     // If returning the active, trigger promotion or declare winner.
-    if in_play_idx == 0 {
+    if returned && in_play_idx == 0 {
         state.trigger_promotion_or_declare_winner(acting_player);
     }
 }
@@ -1247,11 +1244,11 @@ fn apply_retreat(player: usize, state: &mut State, bench_idx: usize, is_free: bo
         // Re-order energies so that Grass are at the beginning
         attached_energy.sort_by(|a, b| {
             if *a == EnergyType::Grass && *b != EnergyType::Grass {
-                std::cmp::Ordering::Less
+                Ordering::Less
             } else if *a != EnergyType::Grass && *b == EnergyType::Grass {
-                std::cmp::Ordering::Greater
+                Ordering::Greater
             } else {
-                std::cmp::Ordering::Equal
+                Ordering::Equal
             }
         });
 
@@ -1471,14 +1468,7 @@ fn forecast_discard_own_cards(acting_player: usize, cards: &[Card]) -> Outcomes 
 fn forecast_put_discard_card_in_hand(acting_player: usize, card: &Card) -> Outcomes {
     let card = card.clone();
     Outcomes::single_fn(move |_rng, state, _action| {
-        if let Some(idx) = state.discard_piles[acting_player]
-            .iter()
-            .position(|c| c == &card)
-        {
-            state.discard_piles[acting_player].remove(idx);
-            state.hands[acting_player].push(card.clone());
-            debug!("Put {card} from the discard pile into hand");
-        }
+        state.transfer_card_from_discard_to_hand(acting_player, &card);
     })
 }
 
@@ -1512,7 +1502,7 @@ fn forecast_attach_from_discard(
     num_random_energies: usize,
 ) -> Outcomes {
     let discard_energies = &state.discard_energies[acting_player];
-    let actual_num = std::cmp::min(num_random_energies, discard_energies.len());
+    let actual_num = cmp::min(num_random_energies, discard_energies.len());
 
     if actual_num == 0 {
         return Outcomes::single_fn(|_, _, _| {});
@@ -1561,7 +1551,7 @@ fn forecast_attach_typed_from_discard(
             .iter()
             .filter(|e| **e == energy_type)
             .count();
-        let energies = vec![energy_type; std::cmp::min(count, available)];
+        let energies = vec![energy_type; cmp::min(count, available)];
         state.attach_energy_from_discard(action.actor, in_play_idx, &energies);
     })
 }
@@ -1581,7 +1571,7 @@ fn generate_energy_combinations(energies: &[EnergyType]) -> Vec<(Vec<EnergyType>
     combination_counts.into_iter().collect()
 }
 
-fn forecast_sada_attach(assignments: &[(crate::models::EnergyType, usize)]) -> Outcomes {
+fn forecast_sada_attach(assignments: &[(EnergyType, usize)]) -> Outcomes {
     let assignments = assignments.to_vec();
     Outcomes::single_fn(move |_, state, action| {
         for (energy, in_play_idx) in &assignments {
@@ -1615,20 +1605,21 @@ fn take_top_deck_card_and_shuffle(
     card: &Card,
     look_count: usize,
 ) {
-    let index = state.decks[actor]
+    let is_there = state.decks[actor]
         .cards
         .iter()
         .take(look_count)
-        .position(|candidate| candidate == card);
-    if let Some(index) = index {
-        let chosen = state.decks[actor].cards.remove(index);
-        state.hands[actor].push(chosen);
+        .any(|candidate| candidate == card);
+    if is_there {
+        state.transfer_card_from_deck_to_hand(actor, card);
         state.decks[actor].shuffle(false, rng);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use rand::SeedableRng;
 
     use super::*;
@@ -1636,7 +1627,7 @@ mod tests {
     /// Gholdengo ex's Spending Rush with 5 Metal Energy against 3 Pokémon: the 5 random hits
     /// split C(7, 2) = 21 ways, one more than search players see.
     fn spending_rush_with_21_outcomes() -> (State, Action) {
-        let game = crate::test_support::get_test_game_with_board(
+        let game = get_test_game_with_board(
             vec![PlayedCard::from_id(CardId::B2a078GholdengoEx)
                 .with_energy(vec![EnergyType::Metal; 5])],
             // 220+ HP each: no target is knocked out by the 200 damage, so every split shows.
@@ -1644,7 +1635,7 @@ mod tests {
         );
         let action = Action {
             actor: 0,
-            action: crate::test_support::attack_action(CardId::B2a078GholdengoEx, 0),
+            action: attack_action(CardId::B2a078GholdengoEx, 0),
             is_stack: false,
         };
         (game.get_state_clone(), action)
@@ -1668,7 +1659,7 @@ mod tests {
         // The cap is for search only: applying the attack reaches all 21 damage splits,
         // not just the (at most 20) branches a search forecast keeps.
         let (state, action) = spending_rush_with_21_outcomes();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for seed in 0..3000 {
             let mut played = state.clone();
             apply_action(&mut StdRng::seed_from_u64(seed), &mut played, &action);
@@ -1695,8 +1686,11 @@ mod tests {
                 .all(|p| (p * k as f64).fract().abs() < 1e-9));
         }
     }
-    use crate::card_ids::CardId;
     use crate::database::get_card_by_enum;
+    use crate::{
+        card_ids::CardId,
+        test_support::{attack_action, get_test_game_with_board},
+    };
     use crate::{
         models::{EnergyType, PlayedCard},
         Deck,

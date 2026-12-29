@@ -91,6 +91,11 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         "1 of your opponent's Pokémon is chosen at random 4 times. For each time a Pokémon was chosen, do 50 damage to it.",
         Mechanic::RandomSpreadDamage { times: 4, damage_per_hit: 50, include_own_bench: false },
     );
+    // Hoopa - Devilish Hands
+    map.insert(
+        "1 of your opponent's Pokémon is chosen at random 6 times. For each time a Pokémon was chosen, do 20 damage to it.",
+        Mechanic::RandomSpreadDamage { times: 6, damage_per_hit: 20, include_own_bench: false },
+    );
     map.insert(
         "1 of your opponent's Pokémon is chosen at random. Do 30 damage to it.",
         Mechanic::RandomSpreadDamage {
@@ -353,6 +358,11 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         },
     );
     map.insert("Draw a card.", Mechanic::DrawCard { amount: 1 });
+    map.insert("Each player draws a card.", Mechanic::EachPlayerDrawsCard);
+    map.insert(
+        "Look at your opponent's hand, and this attack does 40 damage for each Trainer card you find there.",
+        Mechanic::DamagePerTrainerInOpponentHand { damage_per_trainer: 40 },
+    );
     map.insert(
         "Draw a card for each Poochyena you have in play.",
         Mechanic::DrawPerPokemonWithName {
@@ -377,6 +387,15 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         Mechanic::DamageAndCardEffect {
             opponent: false,
             effect: CardEffect::CannotUseAttack("Big Beat".to_string()),
+            duration: 2,
+            coin_flip: false,
+        },
+    );
+    map.insert(
+        "During your next turn, this Pokémon can't use Slashing Strike.",
+        Mechanic::DamageAndCardEffect {
+            opponent: false,
+            effect: CardEffect::CannotUseAttack("Slashing Strike".to_string()),
             duration: 2,
             coin_flip: false,
         },
@@ -580,6 +599,10 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
             duration: 1,
             coin_flip: false,
         },
+    );
+    map.insert(
+        "During your opponent's next turn, they can't get any points.",
+        Mechanic::DamageAndOpponentCantGetPointsNextTurn,
     );
     map.insert(
         "During your opponent's next turn, they can't play any Item cards from their hand.",
@@ -1248,6 +1271,13 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
             extra_damage: 40,
         },
     );
+    map.insert(
+        "If this Pokémon has any [W] Energy attached, this attack does 60 more damage.",
+        Mechanic::ExtraDamageIfSelfHasTypeEnergy {
+            energy_type: EnergyType::Water,
+            extra_damage: 60,
+        },
+    );
     map.insert("If this Pokémon has at least 1 extra [W] Energy attached, this attack does 40 more damage.",
         Mechanic::ExtraDamageIfExtraEnergy {
             required_extra_energy: vec![EnergyType::Water],
@@ -1331,6 +1361,12 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
     map.insert(
         "If this Pokémon has damage on it, this attack does -100 damage.",
         Mechanic::ReducedDamageIfSelfDamaged { reduction: 100 },
+    );
+    map.insert(
+        "During this turn, if this Pokémon moved from your Bench to the Active Spot, your opponent's Active Pokémon is now Paralyzed.",
+        Mechanic::DamageAndStatusIfMovedFromBench {
+            condition: StatusCondition::Paralyzed,
+        },
     );
     map.insert(
         "If this Pokémon moved from your Bench to the Active Spot this turn, this attack does 50 more damage.",
@@ -1814,9 +1850,22 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         },
     );
     map.insert(
+        "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon.",
+        Mechanic::ChargeBench {
+            energies: vec![EnergyType::Water],
+            target_benched_type: None,
+        },
+    );
+    map.insert(
         "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Basic Pokémon.",
         Mechanic::AttachEnergyToBenchedBasic {
             energy_type: EnergyType::Water,
+        },
+    );
+    map.insert(
+        "Take a [F] Energy from your Energy Zone and attach it to this Pokémon.",
+        Mechanic::SelfChargeActive {
+            energies: vec![EnergyType::Fighting],
         },
     );
     map.insert(
@@ -1980,6 +2029,17 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
     map.insert(
         "This attack does 20 damage to each of your opponent's Pokémon.",
         Mechanic::DamageAllOpponentPokemon { damage: 20 },
+    );
+    map.insert(
+        "This attack does 30 damage for each [W] Energy attached to this Pokémon.",
+        Mechanic::DamagePerSpecificEnergy {
+            energy_type: EnergyType::Water,
+            damage_per_energy: 30,
+        },
+    );
+    map.insert(
+        "This attack does 40 damage to each of your opponent's Pokémon.",
+        Mechanic::DamageAllOpponentPokemon { damage: 40 },
     );
     map.insert(
         "This attack does 10 more damage for each [W] Energy attached to this Pokémon.",
@@ -2359,6 +2419,14 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
             damage: 60,
         },
     );
+    // Dragapult - Dragon Darts
+    map.insert(
+        "This attack does 60 damage to 2 of your opponent's Pokémon.",
+        Mechanic::SelfDiscardEnergyAndDamageTwoOpponentPokemon {
+            energies: vec![],
+            damage: 60,
+        },
+    );
     map.insert(
         "Discard 3 [W] Energy from this Pokémon, and this attack does 50 damage to each of your opponent's Pokémon.",
         Mechanic::SelfDiscardEnergyAndDamageAllOpponentPokemon {
@@ -2369,6 +2437,10 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
     map.insert(
         "Discard all Energy from this Pokémon. Choose a spot from among your opponent's Active Spot and Bench. At the end of your opponent's next turn, Knock Out the Pokémon in the spot you chose.",
         Mechanic::SelfDiscardAllEnergyAndDelayedSpotKnockOut,
+    );
+    map.insert(
+        "Discard all Energy from this Pokémon. At the end of your opponent's next turn, Knock Out the Defending Pokémon.",
+        Mechanic::SelfDiscardAllEnergyAndDelayedKnockOut,
     );
     map.insert(
         "Discard the top card of your deck, and if that card is an Item, this attack does 20 more damage.",
@@ -2458,6 +2530,14 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         "Your opponent's Active Pokémon is now Poisoned and Burned.",
         Mechanic::InflictStatusConditions {
             conditions: vec![StatusCondition::Poisoned, StatusCondition::Burned],
+            target_opponent: true,
+        },
+    );
+    // Mega Delphox ex - Mystic Flare
+    map.insert(
+        "Your opponent's Active Pokémon is now Burned and Confused.",
+        Mechanic::InflictStatusConditions {
+            conditions: vec![StatusCondition::Burned, StatusCondition::Confused],
             target_opponent: true,
         },
     );
@@ -2871,6 +2951,7 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         },
     );
     map.insert("Flip 3 coins. For each heads, discard a random Energy from your opponent's Active Pokémon.", Mechanic::CoinFlipsDiscardEnergyFromOpponentActive { num_coins: 3 });
+    map.insert("Flip 2 coins. For each heads, discard a random Energy from your opponent's Active Pokémon.", Mechanic::CoinFlipsDiscardEnergyFromOpponentActive { num_coins: 2 });
     map.insert(
         "If this Pokémon's remaining HP is 60 or less, this attack does nothing.",
         Mechanic::NoDamageIfSelfHpAtMost { threshold: 60 },
@@ -3102,6 +3183,14 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
         "Discard a [R] Energy from your opponent's Active Pokémon.",
         Mechanic::DiscardOpponentActiveEnergyOfType {
             energy_type: EnergyType::Fire,
+        },
+    );
+    map.insert(
+        "Discard a [W] Energy from this Pokémon, and this attack also does 30 damage to 1 of your opponent's Benched Pokémon.",
+        Mechanic::SelfDiscardEnergyAndChoiceBenchDamage {
+            energies: vec![EnergyType::Water],
+            opponent: true,
+            bench_damage: 30,
         },
     );
     map.insert(
@@ -3486,6 +3575,11 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
             conditions: vec![StatusCondition::Poisoned, StatusCondition::Paralyzed],
         },
     );
+    // Mega Victreebel ex - Noxious Acid
+    map.insert(
+        "Your opponent's Active Pokémon is now Poisoned. Do 30 damage to this Pokémon instead of the usual amount for this Special Condition.",
+        Mechanic::InflictPoisonWithDamage { poison_damage: 30 },
+    );
     // Toxapex - Severe Poison
     map.insert(
         "Your opponent's Active Pokémon is now Poisoned. Do 40 damage to this Pokémon instead of the usual amount for this Special Condition.",
@@ -3592,12 +3686,28 @@ pub static EFFECT_MECHANIC_MAP: LazyLock<HashMap<&'static str, Mechanic>> = Lazy
     // Team Rocket's Slowpoke - Scavenge
     map.insert(
         "Put a random Item card from your discard pile into your hand.",
-        Mechanic::RandomItemFromDiscardToHand,
+        Mechanic::RandomCardFromDiscardToHand {
+            trainer_type: Some(TrainerType::Item),
+            coin_flip: false,
+        },
+    );
+    // Lechonk - Follow the Scent
+    map.insert(
+        "Flip a coin. If heads, put a random card from your discard pile into your hand.",
+        Mechanic::RandomCardFromDiscardToHand {
+            trainer_type: None,
+            coin_flip: true,
+        },
     );
     // Sandy Shocks - Pull In and Pound / Team Rocket's Hypno - Entrap
     map.insert(
         "Switch in 1 of your opponent's Benched Pokémon to the Active Spot. If you do, this attack does 50 damage to the new Active Pokémon.",
         Mechanic::SwitchOpponentBenchInAndDamage { damage: 50 },
+    );
+    // Braixen - Alluring Fireball
+    map.insert(
+        "Switch in 1 of your opponent's Benched Pokémon to the Active Spot. If you do, this attack does 40 damage to the new Active Pokémon.",
+        Mechanic::SwitchOpponentBenchInAndDamage { damage: 40 },
     );
     // Espeon - Brainwave
     map.insert(
